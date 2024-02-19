@@ -1,8 +1,8 @@
 ---
 title: "Single-cell RNA-seq analysis"
 author: "Aaron Walsh"
-date: "2024-02-07"
-output: html_document
+date: "`r Sys.Date()`"
+output: md_document
 ---
 
 ```{r setup, include=FALSE}

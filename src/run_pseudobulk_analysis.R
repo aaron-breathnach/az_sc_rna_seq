@@ -531,4 +531,3 @@ smell_test <- function(out_dir = "output/plots", experiment, cell_type) {
   return(sig)
   
 }
-

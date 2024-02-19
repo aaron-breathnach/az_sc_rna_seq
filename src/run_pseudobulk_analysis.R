@@ -275,26 +275,56 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
     
     counts <- SingleCellExperiment::counts(sce)
     
+    rowSums(counts) > 0
+    
     samples <- SummarizedExperiment::colData(sce)
     
     dge <- edgeR::DGEList(SingleCellExperiment::counts(sce), samples = SummarizedExperiment::colData(sce))
     
-    keep <- edgeR::filterByExpr(dge, group = sce$timepoint)
+    timepoint <- factor(sce$timepoint, levels = c("pre", "post"))
+    subject_id <- sce$subject_id %>% droplevels()
+    design <- model.matrix(~ timepoint)
+    
+    keep <- edgeR::filterByExpr(dge, design)
     
     dge <- edgeR::calcNormFactors(dge)
-    
-    design <- model.matrix(~factor(timepoint, levels = c("pre", "post")), dge$samples)
     
     dge <- edgeR::estimateDisp(dge, design)
     
     fit <- edgeR::glmQLFit(dge, design, robust = TRUE)
     
-    stats <- edgeR::glmQLFTest(fit, coef = ncol(design))
+    cpm <- edgeR::cpm(dge)
+    
+    effect_sizes %>%
+      filter(!grepl("ENSG", gene)) %>%
+      top_n(100, abs(effsize)) %>%
+      as.data.frame()
+    
+    log_cpm <- cpm %>%
+      log1p() %>%
+      as.data.frame() %>%
+      rownames_to_column("gene") %>%
+      filter(gene %in% genes) %>%
+      filter()
+    
+    stats <- edgeR::glmQLFTest(fit)
     
     url <- "https://www.genecards.org/cgi-bin/carddisp.pl?gene=%s"
     
+    cols <- c("experiment",
+              "cell_type",
+              "gene",
+              "gene_card",
+              "direction",
+              "logFC",
+              "logCPM",
+              "F",
+              "PValue",
+              "FDR")
+    
     stats <- stats$table %>%
       rownames_to_column("gene") %>%
+      inner_join(cpm, by = "gene") %>%
       filter(!grepl("ENSG", gene)) %>%
       mutate(FDR = p.adjust(PValue, "BH")) %>%
       as_tibble() %>%
@@ -303,8 +333,15 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
       select(experiment, cell_type, ncol(.), 1:ncol(.) - 1) %>%
       mutate(gene_card = sprintf(url, gene)) %>%
       mutate(direction = case_when(logFC >= 0 & FDR <= 0.05 ~ "up post-vax",
-                                   logFC < 00 & FDR <= 0.05 ~ "down post-vax")) %>%
-      dplyr::select(1:3, 9:10, 4:8)
+                                   logFC < 00 & FDR <= 0.05 ~ "down post-vax"))
+    
+    stats_a <- stats %>%
+      select(all_of(cols))
+    
+    stats_b <- stats %>%
+      select(-all_of(cols))
+    
+    stats <- cbind(stats_a, stats_b)
     
     ##################
     ## volcano plot ##
@@ -450,3 +487,48 @@ run_pseudobulk_analysis <- function(sce, out_dir = "output", rerun = FALSE) {
     
   }
 }
+
+smell_test <- function(out_dir = "output/plots", experiment, cell_type) {
+  
+  celltype <- cell_type %>%
+    str_replace_all(regex("\\W+"), "_") %>%
+    str_to_lower()
+  
+  sheet <- sprintf("%s_%s", experiment, celltype)
+  
+  inp_dir <- gsub("plots$", "tables", out_dir)
+  
+  xlsx <- sprintf("%s/differential_expression_analysis.xlsx", inp_dir)
+  
+  dat <- readxl::read_xlsx(xlsx, sheet = sheet)
+  
+  n <- ncol(dat)
+  
+  cpm <- dat %>%
+    select(gene, 10:n) %>%
+    column_to_rownames("gene")
+  
+  post <- cpm %>%
+    colnames() %>%
+    purrr::map(function(x) if (grepl("post", x)) x) %>%
+    unlist()
+  
+  pre <- cpm %>%
+    colnames() %>%
+    purrr::map(function(x) if (grepl("pre", x)) x) %>%
+    unlist()
+  
+  cpm_1 <- cpm[, pre]
+  cpm_2 <- cpm[, post]
+  x <- rowSums(cpm_1 > cpm_2) == 0 & rowSums(cpm_1 < cpm_2) == 2
+  y <- rowSums(cpm_1 < cpm_2) == 0 & rowSums(cpm_1 > cpm_2) == 2
+  genes <- unique(c(rownames(cpm)[x], rownames(cpm)[y]))
+  
+  sig <- dat %>%
+    filter(abs(logFC) > 2 & FDR <= 0.05) %>%
+    filter(gene %in% genes)
+  
+  return(sig)
+  
+}
+

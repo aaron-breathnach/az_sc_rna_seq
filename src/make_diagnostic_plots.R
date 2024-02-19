@@ -193,29 +193,6 @@ viz_cell_types_per_sample <- function(sce, out_dir = "output/plots", rerun = FAL
   }
 }
 
-viz_goi <- function(sce, out_dir = "output/plots", rerun = FALSE) {
-  
-  filename <- sprintf("%s/genes_of_interest.png", out_dir)
-  
-  run <- filename %>%
-    file.exists() %>%
-    isFALSE()
-  
-  if (run | rerun) {
-    
-    dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-    
-    gois <- c(paste0("CXCL", 9:11), "IL1B", "IL6", "TNF", "IFNG")
-    
-    ncol <- length(gois)
-    
-    p <- viz_mean_expr(sce, gois, vars(pool, gene), ncol = 6)
-    
-    ggsave(filename, p, width = 12.5, height = 5)
-    
-  }
-}
-
 viz_adt_expression_per_cluster <- function(sce, out_dir = "output/plots", rerun = FALSE) {
   
   filename <- sprintf("%s/adt_expression_per_cluster.png", out_dir)
@@ -363,36 +340,57 @@ make_umap_plots <- function(sce, out_dir = "output/plots", rerun = FALSE) {
   }
 }
 
-viz_mean_expr <- function(sce, gois, facets, experiment = NULL, order = NULL, title = NULL, ncol = NULL) {
+get_log_cpm <- function(out_dir, cell_type, experiment) {
+  directory <- gsub("plots$", "tables", out_dir)
+  filename <- sprintf("%s/differential_expression_analysis.xlsx", directory)
+  celltype <- str_to_lower(str_replace_all(cell_type, regex("\\W+"), "_"))
+  sheet <- sprintf("%s_%s", experiment, celltype)
+  xlsx <- readxl::read_excel(filename, sheet = sheet)
+  n <- ncol(xlsx)
+  xlsx %>%
+    select(experiment, gene, 10:n) %>%
+    mutate_if(is.numeric, function(x) log1p(x))
+}
+
+viz_mean_expr <- function(sce,
+                          cell_type,
+                          facets,
+                          ann,
+                          out_dir = "output/plots",
+                          experiment = NULL,
+                          order = NULL,
+                          title = NULL,
+                          ncol = NULL) {
   
-  meta <- get_meta(sce, TRUE)
+  gois <- str_replace_all(ann$gene, "\\*", "")
+  
+  meta <- get_meta(sce, TRUE) %>%
+    select(pool, timepoint, subject_id, sample_id) %>%
+    distinct()
   
   if (is.null(experiment)) experiment <- c("exvivo", "stim")
   
-  monocytes <- meta %>%
-    filter(cell_type_manual == "Monocytes" & sample %in% experiment) %>%
-    pull(cell)
+  log_cpm <- purrr::map(experiment, \(x) get_log_cpm(out_dir, cell_type, x) %>%
+                          filter(gene %in% gois) %>%
+                          pivot_longer(!c(experiment, gene), names_to = "sample_id", values_to = "expr")) %>%
+    bind_rows() %>%
+    # filter(gene %in% gois) %>%
+    mutate(gene = sprintf("*%s*", gene)) %>%
+    # pivot_longer(cols = !c(experiment, gene),
+    #              names_to = "sample_id",
+    #              values_to = "expr") %>%
+    inner_join(meta, by = "sample_id")
   
-  counts <- SingleCellExperiment::counts(sce) %>%
-    as.matrix()
+  ann_y <- log_cpm %>%
+    group_by(gene, pool) %>%
+    summarise(expr = max(expr) + 0.1 * (max(expr) - min(expr))) %>%
+    ungroup()
   
-  log_cpm <- log1p(counts / (colSums(counts) / 1e6))
-  
-  log_cpm <- log_cpm[(rownames(log_cpm) %in% gois) & (rowSums(log_cpm) > 0), monocytes] %>%
-    as.matrix() %>%
-    t() %>%
-    as.data.frame() %>%
-    rownames_to_column("cell") %>%
-    pivot_longer(!cell, names_to = "gene", values_to = "expr") %>%
-    inner_join(meta, by = "cell") %>%
-    group_by(pool, timepoint, subject_id, gene) %>%
-    summarise(expr = mean(expr)) %>%
-    ungroup() %>%
-    mutate(gene = sprintf("*%s*", gene))
+  annotation <- inner_join(ann, ann_y, by = c("gene", "pool"))
   
   if (is.null(order)) order <- unique(log_cpm$gene)
-  
   log_cpm$gene <- factor(log_cpm$gene, levels = order)
+  annotation$gene <- factor(annotation$gene, levels = order)
   
   ggplot(log_cpm, aes(x = timepoint, y = expr)) +
     facet_wrap(facets, scales = "free_y", ncol = ncol) +
@@ -402,6 +400,15 @@ viz_mean_expr <- function(sce, gois, facets, experiment = NULL, order = NULL, ti
                pch = 21,
                show.legend = FALSE) +
     geom_line(aes(group = subject_id), colour = "grey") +
+    geom_text(data = annotation,
+              aes(x = timepoint, y = expr, label = logFC),
+              hjust = 0.25,
+              vjust = 0) +
+    geom_text(data = annotation,
+              aes(x = timepoint, y = expr, label = FDR),
+              hjust = 0.25,
+              vjust = -1.5) +
+    scale_y_continuous(expand = expansion(mult = c(0.1, 0.25))) +
     scale_fill_manual(values = get_pal()) +
     theme_bw(base_size = 12.5) +
     theme(panel.grid = element_blank(),
@@ -414,33 +421,96 @@ viz_mean_expr <- function(sce, gois, facets, experiment = NULL, order = NULL, ti
   
 }
 
-viz_monocytes_degs <- function(sce, experiment, out_dir = "output/plots", rerun = FALSE) {
+get_ann <- function(experiment, cell_type, inp_dir, gois = NULL) {
   
-  string <- ifelse(experiment == "stim", "stimulated", "*ex vivo*")
-  
-  title <- sprintf("Differentially expressed genes in %s monocytes", string)
-  
-  xlsx <- out_dir %>%
+  inp_dir <- inp_dir %>%
     str_replace("plots$", "tables")
   
-  xlsx <- sprintf("%s/differential_expression_analysis.xlsx", xlsx)
+  xlsx <- sprintf("%s/differential_expression_analysis.xlsx", inp_dir)
   
-  sheet <- sprintf("%s_monocytes", experiment)
+  celltype <- str_to_lower(str_replace_all(cell_type, regex("\\W+"), "_"))
   
-  degs <- readxl::read_excel(xlsx, sheet = sheet) %>%
-    filter(FDR <= 0.05 & abs(logFC) >= 2)
+  sheet <- sprintf("%s_%s", experiment, celltype)
   
-  gois <- degs %>%
-    pull(gene)
+  stats <- readxl::read_excel(xlsx, sheet = sheet)
   
-  direction <- degs %>%
+  if (is.null(gois)) {
+    
+    dat <- stats %>%
+      filter(FDR <= 0.05 & abs(logFC) >= 2) %>%
+      top_n(-20, PValue)
+    
+  } else {
+    
+    dat <- stats %>%
+      filter(gene %in% gois)
+    
+  }
+  
+  experiment <- ifelse(experiment == "stim", "Stimulated", "*Ex vivo*")
+  
+  dat %>%
     arrange(PValue) %>%
     arrange(desc(direction)) %>%
-    select(gene, direction)
+    select(gene, logFC, FDR, direction) %>%
+    mutate(gene = sprintf("*%s*", gene)) %>%
+    mutate(logFC = paste("logFC:", round(logFC, 2))) %>%
+    mutate(FDR = paste("q:", scales::scientific(FDR))) %>%
+    mutate(timepoint = "Pre-vax") %>%
+    mutate(pool = experiment)
+    
+}
+
+viz_goi <- function(sce, cell_type, out_dir = "output/plots", rerun = FALSE) {
   
-  order <- sprintf("*%s*", direction$gene)
+  filename <- sprintf("%s/genes_of_interest.png", out_dir)
   
-  viz_mean_expr(sce, gois, facets = vars(gene), experiment, order = order, title)
+  run <- filename %>%
+    file.exists() %>%
+    isFALSE()
+  
+  if (run | rerun) {
+    
+    dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+    
+    gois <- c(paste0("CXCL", 9:10), "IL1B", "IL6", "TNF", "IFNG", "HLA-DRA", "CD40")
+    
+    ann_a <- get_ann("stim", cell_type, out_dir, gois) %>%
+      mutate(pool = "Stimulated")
+    
+    ann_b <- get_ann("exvivo", cell_type, out_dir, gois) %>%
+      mutate(pool = "*Ex vivo*")
+    
+    ann <- bind_rows(ann_a, ann_b)
+    
+    p <- viz_mean_expr(sce, cell_type, vars(pool, gene), ann, out_dir, ncol = 7)
+    
+    ggsave(filename, p, width = 12.5, height = 5)
+    
+  }
+}
+
+viz_degs <- function(sce, experiment, cell_type, out_dir = "output/plots", rerun = FALSE) {
+  
+  string_1 <- ifelse(experiment == "stim", "stimulated", "*ex vivo*")
+  
+  string_2 <- ifelse(grepl("^M|^D", cell_type), str_to_lower(cell_type), cell_type) %>%
+    str_replace("l$", "ls")
+  
+  title <- sprintf("Differentially expressed genes in %s %s", string_1, string_2)
+  
+  ann <- get_ann(experiment, cell_type, out_dir)
+  
+  order <- ann$gene
+  
+  viz_mean_expr(sce,
+                cell_type,
+                vars(gene),
+                ann,
+                out_dir,
+                experiment,
+                order = order,
+                title = title)
   
 }
 
@@ -457,14 +527,14 @@ monocyte_degs <- function(sce, out_dir = "output/plots", rerun = FALSE) {
     experiments <- c("exvivo", "stim")
     
     plot_list <- experiments %>%
-      purrr::map(function(experiment) viz_monocytes_degs(sce, experiment, out_dir, rerun))
+      purrr::map(function(experiment) viz_degs(sce, experiment, "Monocytes", out_dir, rerun))
     
     p <- cowplot::plot_grid(plotlist = plot_list,
                             nrow = 2,
                             scale = 0.9,
                             labels = "AUTO")
     
-    ggsave(filename, p, width = 12.5, height = 15, bg = "white")
+    ggsave(filename, p, width = 12.5, height = 23.75, bg = "white")
     
   }
 }
@@ -472,7 +542,7 @@ monocyte_degs <- function(sce, out_dir = "output/plots", rerun = FALSE) {
 make_diagnostic_plots <- function(sce, out_dir = "output/plots", rerun) {
   viz_cells_per_sample(sce, out_dir, rerun)
   viz_cell_types_per_sample(sce, out_dir, rerun)
-  viz_goi(sce, out_dir, rerun)
+  viz_goi(sce, "Monocytes", out_dir, rerun)
   monocyte_degs(sce, out_dir, rerun)
   viz_adt_expression_per_cluster(sce, out_dir, rerun)
   make_umap_plots(sce, out_dir, rerun)

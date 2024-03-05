@@ -1,51 +1,7 @@
-get_pal <- function() {
-  c("midnightblue", "orangered")
-}
-
-get_meta <- function(sce, recode = FALSE) {
-  
-  meta <- SummarizedExperiment::colData(sce) %>%
-    as.data.frame() %>%
-    rownames_to_column("cell")
-  
-  if (recode) {
-    
-    meta <- meta %>%
-      mutate(pool = recode(pool, "exvivo" = "*Ex vivo*",
-                           "stim" = "Stimulated")) %>%
-      mutate(timepoint = timepoint %>%
-               recode("pre" = "Pre-vax", "post" = "Post-vax") %>%
-               factor(levels = c("Pre-vax", "Post-vax")))
-    
-  }
-  
-  return(meta)
-  
-}
-
-count_cells_per_sample <- function(cell_type, sce) {
-  
-  meta <- get_meta(sce)
-  
-  ids <- meta %>%
-    select(pool, timepoint, subject_id, sample_id) %>%
-    distinct() %>%
-    mutate(sample_id = as.character(sample_id))
-  
-  meta %>%
-    filter(cell_type_manual == cell_type) %>%
-    group_by(cell_type_manual, pool, timepoint, subject_id, sample_id) %>%
-    tally() %>%
-    ungroup() %>%
-    full_join(ids, by = c("pool", "timepoint", "subject_id", "sample_id")) %>%
-    fill(cell_type_manual) %>%
-    mutate(n = replace_na(n, 0))
-  
-}
-
 plot_cells_per_sample <- function(cell_type, sce) {
   
-  cells_per_sample <- count_cells_per_sample(cell_type, sce) %>%
+  cells_per_sample <- get_cells_per_sample(sce) %>%
+    filter(cell_type_manual == cell_type) %>%
     mutate(pool = recode(pool, "exvivo" = "*Ex vivo*",
                          "stim" = "Stimulated")) %>%
     mutate(timepoint = timepoint %>%
@@ -492,12 +448,7 @@ viz_goi <- function(sce, cell_type, out_dir = "output/plots", rerun = FALSE) {
 
 viz_degs <- function(sce, experiment, cell_type, out_dir = "output/plots", rerun = FALSE) {
   
-  string_1 <- ifelse(experiment == "stim", "stimulated", "*ex vivo*")
-  
-  string_2 <- ifelse(grepl("^M|^D", cell_type), str_to_lower(cell_type), cell_type) %>%
-    str_replace("l$", "ls")
-  
-  title <- sprintf("Differentially expressed genes in %s %s", string_1, string_2)
+  title <- get_title(experiment, cell_type, "genes")
   
   ann <- get_ann(experiment, cell_type, out_dir)
   

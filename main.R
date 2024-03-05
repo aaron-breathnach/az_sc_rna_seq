@@ -1,8 +1,11 @@
+library(NMF)
 library(tidyverse)
 
-source("src/process_sce.R")
-source("src/run_pseudobulk_analysis.R")
 source("src/make_diagnostic_plots.R")
+source("src/process_sce.R")
+source("src/run_cellchat_analysis.R")
+source("src/run_pseudobulk_analysis.R")
+source("src/utilities.R")
 
 main <- function(out_dir = "output", rerun = FALSE) {
   
@@ -38,6 +41,8 @@ main <- function(out_dir = "output", rerun = FALSE) {
   
   run_pseudobulk_analysis(sce, out_dir, rerun)
   
+  run_cellchat_analysis(sce, out_dir, rerun)
+  
   sub_dir <- sprintf("%s/plots", out_dir)
   
   make_diagnostic_plots(sce, sub_dir, rerun)
@@ -46,7 +51,4 @@ main <- function(out_dir = "output", rerun = FALSE) {
                     output_file = "report.md",
                     output_dir = out_dir)
   
-  
 }
-
-main(rerun = TRUE)

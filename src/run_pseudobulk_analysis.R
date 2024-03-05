@@ -1,7 +1,3 @@
-get_pal <- function() {
-  c("midnightblue", "orangered")
-}
-
 get_gsea_inputs <- function(de, gs_cat = "H", gs_sub = NULL) {
   
   dat <- de %>%
@@ -237,45 +233,44 @@ write_xlsx <- function(combined, filename, type) {
   
 }
 
+aggregate_cells <- function(experiment, cell_type, sce, cells_per_sample, ids) {
+  
+  sample_ids <- cells_per_sample %>%
+    filter(subject_id %in% ids & pool == experiment) %>%
+    pull(sample_id) %>%
+    unique()
+  
+  cells <- sce %>%
+    SummarizedExperiment::colData() %>%
+    as.data.frame() %>%
+    filter(sample_id %in% sample_ids & cell_type_manual == cell_type & pool == experiment) %>%
+    rownames()
+  
+  num_cells <- cells_per_sample %>%
+    filter(subject_id %in% ids & pool == experiment & cell_type_manual == cell_type)
+  
+  sce <- sce[, cells]
+  
+  sce <- scuttle::aggregateAcrossCells(
+    sce,
+    id = SummarizedExperiment::colData(sce)[ , "sample_id"]
+  )
+  
+  return(sce)
+  
+}
+
 pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
   
-  subject_ids <- cells_per_sample %>%
-    filter(cell_type_manual == cell_type & pool == experiment & n >= 10) %>%
-    group_by(subject_id) %>%
-    tally() %>%
-    ungroup() %>%
-    filter(n > 1) %>%
-    pull(subject_id) %>%
-    as.character()
+  ids <- get_subject_ids(experiment, cell_type, sce, cells_per_sample)
   
-  n <- length(subject_ids)
+  n <- length(ids)
   
   if (n >= 2) {
     
-    sample_ids <- cells_per_sample %>%
-      filter(subject_id %in% subject_ids & pool == experiment) %>%
-      pull(sample_id) %>%
-      unique()
-    
-    cells <- sce %>%
-      SummarizedExperiment::colData() %>%
-      as.data.frame() %>%
-      filter(sample_id %in% sample_ids & cell_type_manual == cell_type & pool == experiment) %>%
-      rownames()
-    
-    num_cells <- cells_per_sample %>%
-      filter(subject_id %in% subject_ids & pool == experiment & cell_type_manual == cell_type)
-    
-    sce <- sce[, cells]
-    
-    sce <- scuttle::aggregateAcrossCells(
-      sce,
-      id = SummarizedExperiment::colData(sce)[ , "sample_id"]
-    )
+    sce <- aggregate_cells(experiment, cell_type, sce, cells_per_sample, ids)
     
     counts <- SingleCellExperiment::counts(sce)
-    
-    rowSums(counts) > 0
     
     samples <- SummarizedExperiment::colData(sce)
     
@@ -293,19 +288,9 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
     
     fit <- edgeR::glmQLFit(dge, design, robust = TRUE)
     
-    cpm <- edgeR::cpm(dge)
-    
-    effect_sizes %>%
-      filter(!grepl("ENSG", gene)) %>%
-      top_n(100, abs(effsize)) %>%
-      as.data.frame()
-    
-    log_cpm <- cpm %>%
-      log1p() %>%
+    cpm <- edgeR::cpm(dge) %>%
       as.data.frame() %>%
-      rownames_to_column("gene") %>%
-      filter(gene %in% genes) %>%
-      filter()
+      rownames_to_column("gene")
     
     stats <- edgeR::glmQLFTest(fit)
     
@@ -390,6 +375,116 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
   }
   
   return(out)
+  
+}
+
+adt_dep <- function(sce, experiment, cell_type, cells_per_sample) {
+  
+  adt <- SingleCellExperiment::altExp(sce)
+  
+  SummarizedExperiment::colData(adt) <- SummarizedExperiment::colData(sce)
+  
+  ids <- get_subject_ids(experiment, cell_type, adt, cells_per_sample)
+  
+  n <- length(ids)
+  
+  if (n >= 2) {
+    
+    adt <- aggregate_cells(experiment, cell_type, adt, cells_per_sample, ids)
+    
+    metadata <- get_meta(adt, recode = TRUE) %>%
+      select(sample_id, pool, timepoint, subject_id) %>%
+      distinct()
+    
+    cpm <- adt %>%
+      SummarizedExperiment::assay("counts") %>%
+      edgeR::cpm()
+    
+    cpm <- cpm[rowSums(cpm) > 0, ]
+    
+    n <- ncol(cpm) / 2
+    
+    x <- log2(cpm[, grepl("post", colnames(cpm))] + 1)
+    y <- log2(cpm[, grepl("pre", colnames(cpm))] + 1)
+    genes_1 <- rownames(cpm)[(rowSums(x > y) == 0) | (rowSums(x > y) == n)]
+    genes_2 <- rownames(cpm)[abs((rowMeans(x) - rowMeans(y))) > 0.5]
+    genes <- intersect(genes_1, genes_2)
+    
+    inp <- cpm %>%
+      log1p() %>%
+      as.data.frame() %>%
+      rownames_to_column("gene") %>%
+      pivot_longer(!gene, names_to = "sample_id", values_to = "expr") %>%
+      inner_join(metadata, by = "sample_id") %>%
+      filter(gene %in% genes)
+    
+    max_y <- inp %>%
+      group_by(gene) %>%
+      summarise(max_y = max(expr), min_y = min(expr)) %>%
+      ungroup() %>%
+      mutate(expr = max_y + (0.2 * (max_y - min_y)))
+    
+    ann <- abs((rowMeans(x) - rowMeans(y))) %>%
+      as.data.frame() %>%
+      rownames_to_column("gene") %>%
+      filter(gene %in% genes) %>%
+      dplyr::rename(label = 2) %>%
+      mutate(label = sprintf("logFC = %s", round(label, 2))) %>%
+      inner_join(max_y, by = "gene")
+    
+    title <- get_title(experiment, cell_type, "ADTs")
+    
+    ggplot(inp, aes(x = timepoint, y = expr)) +
+      facet_wrap(~gene, scales = "free", ncol = 5) +
+      geom_boxplot(outlier.shape = NA) +
+      geom_line(aes(group = subject_id), colour = "grey") +
+      geom_point(aes(fill = timepoint),
+                 pch = 21,
+                 colour = "black",
+                 show.legend = FALSE) +
+      geom_text(data = ann, aes(x = 1.5, y = expr, label = label)) +
+      theme_bw(base_size = 12.5) +
+      theme(panel.grid = element_blank(),
+            plot.title = ggtext::element_markdown(face = "bold"),
+            axis.title = element_text(face = "bold"),
+            strip.text = element_text(face = "bold")) +
+      ggtitle(title) +
+      labs(x = "Time point",
+           y = "log(CPM)",
+           fill = "Time point") +
+      scale_fill_manual(values = get_pal()) +
+      scale_y_continuous(expand = expansion(mult = c(0.1, 0.175)))
+    
+  }
+}
+
+viz_adt_dep <- function(sce, out_dir = "output/plots", rerun = FALSE) {
+  
+  cells_per_sample <- get_cells_per_sample(sce)
+  
+  cell_types <- unique(sce$cell_type_manual)
+  
+  plot_list_1 <- cell_types %>%
+    purrr::map(function(x) adt_dep(sce, "exvivo", x, cells_per_sample))
+  
+  plot_list_2 <- cell_types %>%
+    purrr::map(function(x) adt_dep(sce, "stim", x, cells_per_sample))
+  
+  filename_1 <- sprintf("%s/differentially_expressed_adts.pdf", out_dir)
+  
+  pdf(filename_1, width = 10, height = 10)
+  print(plot_list_1)
+  print(plot_list_2)
+  dev.off()
+  
+  p <- cowplot::plot_grid(plot_list_1[[5]],
+                          plot_list_2[[5]],
+                          labels = "AUTO",
+                          nrow = 2,
+                          scale = 0.95)
+  
+  filename_2 <- sprintf("%s/de_adts_monocytes.png", out_dir)
+  ggsave(filename_2, p, width = 8.75, height = 7.5, bg = "white")
   
 }
 

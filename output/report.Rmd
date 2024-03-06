@@ -84,7 +84,7 @@ There were no statistically significant differences in the expression of trained
 
 ## Changes in cell type relative abundances
 
-![](plots/boxplot.png)
+![](plots/cell_type_relab.png)
 
 ## Changes in protein expression
 

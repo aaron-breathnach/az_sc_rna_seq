@@ -330,11 +330,7 @@ viz_mean_expr <- function(sce,
                           filter(gene %in% gois) %>%
                           pivot_longer(!c(experiment, gene), names_to = "sample_id", values_to = "expr")) %>%
     bind_rows() %>%
-    # filter(gene %in% gois) %>%
     mutate(gene = sprintf("*%s*", gene)) %>%
-    # pivot_longer(cols = !c(experiment, gene),
-    #              names_to = "sample_id",
-    #              values_to = "expr") %>%
     inner_join(meta, by = "sample_id")
   
   ann_y <- log_cpm %>%
@@ -490,12 +486,178 @@ monocyte_degs <- function(sce, out_dir = "output/plots", rerun = FALSE) {
   }
 }
 
+adt_dep <- function(sce, experiment, cell_type, cells_per_sample) {
+  
+  adt <- SingleCellExperiment::altExp(sce)
+  
+  SummarizedExperiment::colData(adt) <- SummarizedExperiment::colData(sce)
+  
+  ids <- get_subject_ids(experiment, cell_type, adt, cells_per_sample)
+  
+  n <- length(ids)
+  
+  if (n >= 2) {
+    
+    adt <- aggregate_cells(experiment, cell_type, adt, cells_per_sample, ids)
+    
+    metadata <- get_meta(adt, recode = TRUE) %>%
+      select(sample_id, pool, timepoint, subject_id) %>%
+      distinct()
+    
+    cpm <- adt %>%
+      SummarizedExperiment::assay("counts") %>%
+      edgeR::cpm()
+    
+    cpm <- cpm[rowSums(cpm) > 0, ]
+    
+    n <- ncol(cpm) / 2
+    
+    x <- log2(cpm[, grepl("post", colnames(cpm))] + 1)
+    y <- log2(cpm[, grepl("pre", colnames(cpm))] + 1)
+    genes_1 <- rownames(cpm)[(rowSums(x > y) == 0) | (rowSums(x > y) == n)]
+    genes_2 <- rownames(cpm)[abs((rowMeans(x) - rowMeans(y))) > 0.5]
+    genes <- intersect(genes_1, genes_2)
+    
+    inp <- cpm %>%
+      log1p() %>%
+      as.data.frame() %>%
+      rownames_to_column("gene") %>%
+      pivot_longer(!gene, names_to = "sample_id", values_to = "expr") %>%
+      inner_join(metadata, by = "sample_id") %>%
+      filter(gene %in% genes)
+    
+    max_y <- inp %>%
+      group_by(gene) %>%
+      summarise(max_y = max(expr), min_y = min(expr)) %>%
+      ungroup() %>%
+      mutate(expr = max_y + (0.2 * (max_y - min_y)))
+    
+    ann <- abs((rowMeans(x) - rowMeans(y))) %>%
+      as.data.frame() %>%
+      rownames_to_column("gene") %>%
+      filter(gene %in% genes) %>%
+      dplyr::rename(label = 2) %>%
+      mutate(label = sprintf("logFC = %s", round(label, 2))) %>%
+      inner_join(max_y, by = "gene")
+    
+    title <- get_title(experiment, cell_type, "ADTs")
+    
+    ggplot(inp, aes(x = timepoint, y = expr)) +
+      facet_wrap(~gene, scales = "free", ncol = 5) +
+      geom_boxplot(outlier.shape = NA) +
+      geom_line(aes(group = subject_id), colour = "grey") +
+      geom_point(aes(fill = timepoint),
+                 pch = 21,
+                 colour = "black",
+                 show.legend = FALSE) +
+      geom_text(data = ann, aes(x = 1.5, y = expr, label = label)) +
+      theme_bw(base_size = 12.5) +
+      theme(panel.grid = element_blank(),
+            plot.title = ggtext::element_markdown(face = "bold"),
+            axis.title = element_text(face = "bold"),
+            strip.text = element_text(face = "bold")) +
+      ggtitle(title) +
+      labs(x = "Time point",
+           y = "log(CPM)",
+           fill = "Time point") +
+      scale_fill_manual(values = get_pal()) +
+      scale_y_continuous(expand = expansion(mult = c(0.1, 0.175)))
+    
+  }
+}
+
+viz_adt_dep <- function(sce, out_dir = "output/plots", rerun = FALSE) {
+  
+  cells_per_sample <- get_cells_per_sample(sce)
+  
+  cell_types <- unique(sce$cell_type_manual)
+  
+  plot_list_1 <- cell_types %>%
+    purrr::map(function(x) adt_dep(sce, "exvivo", x, cells_per_sample))
+  
+  plot_list_2 <- cell_types %>%
+    purrr::map(function(x) adt_dep(sce, "stim", x, cells_per_sample))
+  
+  filename_1 <- sprintf("%s/differentially_expressed_adts.pdf", out_dir)
+  
+  pdf(filename_1, width = 10, height = 10)
+  print(plot_list_1)
+  print(plot_list_2)
+  dev.off()
+  
+  p <- cowplot::plot_grid(plot_list_1[[5]],
+                          plot_list_2[[5]],
+                          labels = "AUTO",
+                          nrow = 2,
+                          scale = 0.95)
+  
+  filename_2 <- sprintf("%s/de_adts_monocytes.png", out_dir)
+  ggsave(filename_2, p, width = 8.75, height = 7.5, bg = "white")
+  
+}
+
+make_relab_boxplot <- function(out_dir = "output/plots", rerun = FALSE) {
+  
+  outdir <- out_dir %>%
+    str_split("/") %>%
+    unlist() %>%
+    head(-1) %>%
+    tail(1)
+  
+  filename <- sprintf("%s/plots/cell_type_relab.png", outdir)
+  
+  run <- filename %>%
+    file.exists() %>%
+    isFALSE()
+  
+  if (run | rerun) {
+    
+    xlsx <- sprintf("%s/tables/number_of_cells_per_sample.xlsx", outdir)
+    
+    n <- length(readxl::excel_sheets(xlsx))
+    
+    dat <- 1:n %>%
+      purrr::map(function(x) readxl::read_excel(xlsx, sheet = x)) %>%
+      bind_rows() %>%
+      mutate(timepoint = timepoint %>%
+               recode("pre" = "Pre-vax", "post" = "Post-vax") %>%
+               factor(levels = c("Pre-vax", "Post-vax"))) %>%
+      mutate(experiment = ifelse(pool == "exvivo", "*Ex vivo*", "Stimulated")) %>%
+      mutate(facet = sprintf("**%s: %s**", experiment, cell_type_manual))
+    
+    ann <- dat %>%
+      group_by(facet) %>%
+      rstatix::wilcox_test(perc ~ timepoint, paired = TRUE) %>%
+      rstatix::add_y_position() %>%
+      mutate(p = sprintf("p=%s", p))
+    
+    p <- ggplot(dat, aes(x = timepoint, y = perc)) +
+      facet_wrap(~facet, scales = "free", nrow = 2) +
+      geom_boxplot(outlier.shape = NA) +
+      geom_line(aes(group = subject_id), colour = "grey") +
+      geom_point(aes(fill = timepoint), pch = 21, show.legend = FALSE) +
+      geom_text(data = ann,
+                aes(x = 1.5, y = y.position, label = p)) +
+      theme_bw(base_size = 12.5) +
+      theme(panel.grid = element_blank(),
+            strip.text = ggtext::element_markdown(),
+            axis.title = element_text(face = "bold")) +
+      labs(x = "Time point", y = "Percentage of PBMC (%)") +
+      scale_fill_manual(values = get_pal())
+    
+    ggsave(filename, p, width = 11.25, height = 5)
+    
+  }
+}
+
 make_diagnostic_plots <- function(sce, out_dir = "output/plots", rerun) {
   viz_cells_per_sample(sce, out_dir, rerun)
   viz_cell_types_per_sample(sce, out_dir, rerun)
   viz_goi(sce, "Monocytes", out_dir, rerun)
   monocyte_degs(sce, out_dir, rerun)
+  viz_adt_dep(sce, out_dir, rerun)
   viz_adt_expression_per_cluster(sce, out_dir, rerun)
   make_umap_plots(sce, out_dir, rerun)
   viz_pct_mt(sce, out_dir, rerun)
+  make_relab_boxplot(out_dir, rerun)
 }

@@ -171,7 +171,9 @@ run_cellchat <- function(sce, experiment) {
   cc_1 <- cellchat(sce_1)
   cc_2 <- cellchat(sce_2)
   
-  cc_comparison <- cellchat_comparison(cc_1, cc_2, object_names = c("Pre", "Post"))
+  cc_comparison <- cellchat_comparison(cc_1,
+                                       cc_2,
+                                       object_names = c("Pre-vax", "Post-vax"))
   
   cellchat <- list(
     "cc_1" = cc_1,
@@ -285,7 +287,7 @@ viz_info_flow <- function(cc, experiment) {
     cellchat,
     measure = "weight",
     mode = "comparison",
-    color.use = c("Pre" = "midnightblue", "Post" = "orangered"),
+    color.use = c("Pre-vax" = "midnightblue", "Post-vax" = "orangered"),
     stacked = TRUE
   )
   

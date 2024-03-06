@@ -173,35 +173,6 @@ make_volcano_plot <- function(de) {
   }
 }
 
-make_boxplot <- function(num_cells) {
-  
-  if (!is.null(num_cells)) {
-    
-    cell_type <- unique(num_cells$cell_type_manual)
-    experiment <- ifelse(unique(num_cells$pool) == "stim", "Stimulated", "*Ex vivo*")
-    title <- sprintf("**%s: %s**", experiment, cell_type)
-    
-    p_inp <- num_cells %>%
-      mutate(timepoint = timepoint %>% 
-               recode("pre" = "Pre-vax", "post" = "Post-vax") %>%
-               factor(levels = c("Pre-vax", "Post-vax")))
-    
-    ggplot(p_inp, aes(x = timepoint, y = perc)) +
-      geom_line(aes(group = subject_id), colour = "grey") +
-      geom_boxplot(fill = NA) +
-      geom_point(aes(fill = timepoint), colour = "black", pch = 21, show.legend = FALSE) +
-      scale_fill_manual(values = c("midnightblue", "orangered")) +
-      theme_classic(base_size = 12.5) +
-      theme(plot.title = ggtext::element_markdown(),
-            axis.title = element_text(face = "bold"),
-            legend.title = element_text(face = "bold")) +
-      labs(x = "Time point",
-           y = "Percentage of PBMC (%)",
-           title = title)
-    
-  }
-}
-
 write_xlsx <- function(combined, filename, type) {
   
   wb <- openxlsx::createWorkbook()
@@ -246,9 +217,6 @@ aggregate_cells <- function(experiment, cell_type, sce, cells_per_sample, ids) {
     filter(sample_id %in% sample_ids & cell_type_manual == cell_type & pool == experiment) %>%
     rownames()
   
-  num_cells <- cells_per_sample %>%
-    filter(subject_id %in% ids & pool == experiment & cell_type_manual == cell_type)
-  
   sce <- sce[, cells]
   
   sce <- scuttle::aggregateAcrossCells(
@@ -281,6 +249,8 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
     design <- model.matrix(~ timepoint)
     
     keep <- edgeR::filterByExpr(dge, design)
+    
+    dge <- dge[keep,]
     
     dge <- edgeR::calcNormFactors(dge)
     
@@ -352,7 +322,7 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
     ## percentage of cells per sample ##
     ####################################
     
-    boxplot <- make_boxplot(num_cells)
+    # boxplot <- make_boxplot(num_cells)
     
     ############
     ## output ##
@@ -362,8 +332,7 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
                    gsea = gsea,
                    num_cells = num_cells)
     
-    plots <- list(boxplot = boxplot,
-                  volcano_plot = volcano_plot,
+    plots <- list(volcano_plot = volcano_plot,
                   gsea_plot_list = gsea_plot_list)
     
     out <- list(tables = tables, plots = plots)
@@ -375,116 +344,6 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
   }
   
   return(out)
-  
-}
-
-adt_dep <- function(sce, experiment, cell_type, cells_per_sample) {
-  
-  adt <- SingleCellExperiment::altExp(sce)
-  
-  SummarizedExperiment::colData(adt) <- SummarizedExperiment::colData(sce)
-  
-  ids <- get_subject_ids(experiment, cell_type, adt, cells_per_sample)
-  
-  n <- length(ids)
-  
-  if (n >= 2) {
-    
-    adt <- aggregate_cells(experiment, cell_type, adt, cells_per_sample, ids)
-    
-    metadata <- get_meta(adt, recode = TRUE) %>%
-      select(sample_id, pool, timepoint, subject_id) %>%
-      distinct()
-    
-    cpm <- adt %>%
-      SummarizedExperiment::assay("counts") %>%
-      edgeR::cpm()
-    
-    cpm <- cpm[rowSums(cpm) > 0, ]
-    
-    n <- ncol(cpm) / 2
-    
-    x <- log2(cpm[, grepl("post", colnames(cpm))] + 1)
-    y <- log2(cpm[, grepl("pre", colnames(cpm))] + 1)
-    genes_1 <- rownames(cpm)[(rowSums(x > y) == 0) | (rowSums(x > y) == n)]
-    genes_2 <- rownames(cpm)[abs((rowMeans(x) - rowMeans(y))) > 0.5]
-    genes <- intersect(genes_1, genes_2)
-    
-    inp <- cpm %>%
-      log1p() %>%
-      as.data.frame() %>%
-      rownames_to_column("gene") %>%
-      pivot_longer(!gene, names_to = "sample_id", values_to = "expr") %>%
-      inner_join(metadata, by = "sample_id") %>%
-      filter(gene %in% genes)
-    
-    max_y <- inp %>%
-      group_by(gene) %>%
-      summarise(max_y = max(expr), min_y = min(expr)) %>%
-      ungroup() %>%
-      mutate(expr = max_y + (0.2 * (max_y - min_y)))
-    
-    ann <- abs((rowMeans(x) - rowMeans(y))) %>%
-      as.data.frame() %>%
-      rownames_to_column("gene") %>%
-      filter(gene %in% genes) %>%
-      dplyr::rename(label = 2) %>%
-      mutate(label = sprintf("logFC = %s", round(label, 2))) %>%
-      inner_join(max_y, by = "gene")
-    
-    title <- get_title(experiment, cell_type, "ADTs")
-    
-    ggplot(inp, aes(x = timepoint, y = expr)) +
-      facet_wrap(~gene, scales = "free", ncol = 5) +
-      geom_boxplot(outlier.shape = NA) +
-      geom_line(aes(group = subject_id), colour = "grey") +
-      geom_point(aes(fill = timepoint),
-                 pch = 21,
-                 colour = "black",
-                 show.legend = FALSE) +
-      geom_text(data = ann, aes(x = 1.5, y = expr, label = label)) +
-      theme_bw(base_size = 12.5) +
-      theme(panel.grid = element_blank(),
-            plot.title = ggtext::element_markdown(face = "bold"),
-            axis.title = element_text(face = "bold"),
-            strip.text = element_text(face = "bold")) +
-      ggtitle(title) +
-      labs(x = "Time point",
-           y = "log(CPM)",
-           fill = "Time point") +
-      scale_fill_manual(values = get_pal()) +
-      scale_y_continuous(expand = expansion(mult = c(0.1, 0.175)))
-    
-  }
-}
-
-viz_adt_dep <- function(sce, out_dir = "output/plots", rerun = FALSE) {
-  
-  cells_per_sample <- get_cells_per_sample(sce)
-  
-  cell_types <- unique(sce$cell_type_manual)
-  
-  plot_list_1 <- cell_types %>%
-    purrr::map(function(x) adt_dep(sce, "exvivo", x, cells_per_sample))
-  
-  plot_list_2 <- cell_types %>%
-    purrr::map(function(x) adt_dep(sce, "stim", x, cells_per_sample))
-  
-  filename_1 <- sprintf("%s/differentially_expressed_adts.pdf", out_dir)
-  
-  pdf(filename_1, width = 10, height = 10)
-  print(plot_list_1)
-  print(plot_list_2)
-  dev.off()
-  
-  p <- cowplot::plot_grid(plot_list_1[[5]],
-                          plot_list_2[[5]],
-                          labels = "AUTO",
-                          nrow = 2,
-                          scale = 0.95)
-  
-  filename_2 <- sprintf("%s/de_adts_monocytes.png", out_dir)
-  ggsave(filename_2, p, width = 8.75, height = 7.5, bg = "white")
   
 }
 
@@ -545,26 +404,15 @@ run_pseudobulk_analysis <- function(sce, out_dir = "output", rerun = FALSE) {
     filename_1 <- sprintf("%s/volcano.png", out_dir_plots)
     ggsave(filename_1, p1, height = 7.5, width = 20)
     
-    ##############
-    ## boxplots ##
-    ##############
-    
-    plot_list_2 <- purrr::map(1:n, function(x) combined[[x]]$plots$boxplot)
-    plot_list_2 <- plot_list_2[lengths(plot_list_2) != 0]
-    
-    p2 <- cowplot::plot_grid(plotlist = plot_list_2, scale = 0.95, ncol = 5) 
-    filename_2 <- sprintf("%s/boxplot.png", out_dir_plots)
-    ggsave(filename_2, p2, height = 7.5, width = 20)
-    
     ###################
     ## combined plot ##
     ###################
     
-    plot_list_3 <- purrr::map(1:n, function(x) combined[[x]]$plots$gsea_plot_list)
+    plot_list_2 <- purrr::map(1:n, function(x) combined[[x]]$plots$gsea_plot_list)
     
-    filename_3 <- sprintf("%s/gsea_hmap.pdf", out_dir_plots)
-    pdf(filename_3, height = 8.75, width = 5)
-    print(plot_list_3)
+    filename_2 <- sprintf("%s/gsea_hmap.pdf", out_dir_plots)
+    pdf(filename_2, height = 8.75, width = 5)
+    print(plot_list_2)
     dev.off()
     
     ############

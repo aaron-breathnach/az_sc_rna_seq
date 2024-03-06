@@ -84,6 +84,8 @@ There were no statistically significant differences in the expression of trained
 
 ## Changes in cell type relative abundances
 
+The box plot shows the relative abundances of the cell types. I did pairwise Wilcoxon rank sum tests to determine if vaccination induced changes (the *p*-values are shown on the plot).
+
 ![](plots/cell_type_relab.png)
 
 ## Changes in protein expression

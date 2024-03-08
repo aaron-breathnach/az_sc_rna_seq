@@ -41,6 +41,8 @@ main <- function(out_dir = "output", rerun = FALSE) {
   
   run_pseudobulk_analysis(sce, out_dir, rerun)
   
+  run_lmer(out_dir, rerun)
+  
   run_cellchat_analysis(sce, out_dir, rerun)
   
   sub_dir <- sprintf("%s/plots", out_dir)

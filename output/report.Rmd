@@ -7,6 +7,7 @@ output:
     toc: true
     toc_float: true
     theme: darkly
+  md_document: default
 ---
 
 ```{r setup, include=FALSE}

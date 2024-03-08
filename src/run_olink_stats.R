@@ -119,7 +119,7 @@ run_olink_stats <- function(xlsx, out_dir = "output", rerun = FALSE) {
   
   filename <- sprintf("%s/tables/olink_lmer.tsv", out_dir)
   
-  run <- tab %>%
+  run <- filename %>%
     file.exists() %>%
     isFALSE()
   

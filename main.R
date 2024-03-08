@@ -53,7 +53,7 @@ main <- function(out_dir = "output", rerun = FALSE) {
   
   make_diagnostic_plots(sce, sub_dir, rerun)
   
-  rmarkdown::render("src/report.Rmd",
+  rmarkdown::render("output/report.Rmd",
                     output_file = "report.md",
                     output_dir = out_dir)
   

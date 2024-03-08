@@ -138,6 +138,16 @@ The heat maps below summarise the incoming and outgoing signalling patterns for 
 knitr::include_graphics("plots/cellchat/signalling_patterns.pdf")
 ```
 
+## OLINK analysis
+
+I analysed the OLINK results using [OlinkAnalyze](https://cran.r-project.org/web/packages/OlinkAnalyze/vignettes/Vignett.html).
+
+![](plots/olink/pca.png)
+
+![](plots/olink/de_assays_boxplot.png)
+
+![](plots/olink/de_assays_heatmap.png)
+
 ## Next steps
 
 - Do sub-clustering on the monocytes

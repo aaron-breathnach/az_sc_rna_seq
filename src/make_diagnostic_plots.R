@@ -121,7 +121,7 @@ viz_cells_per_sample <- function(sce, out_dir = "output/plots", rerun = FALSE) {
     
     p <- cowplot::plot_grid(a, b, nrow = 1, rel_widths = c(1, 1.5))
     
-    ggsave(filename, p, width = 12.5, height = 7.5, bg = "white")
+    ggsave(filename, p, width = 17.5, height = 7.5, bg = "white")
     
   }
 }
@@ -286,7 +286,15 @@ make_umap_plots <- function(sce, out_dir = "output/plots", rerun = FALSE) {
     p3 <- ggplot(coord, aes(x = UMAP1, y = UMAP2)) +
       geom_point(aes(colour = cell_type_manual)) +
       theme_classic() +
-      ggrepel::geom_text_repel(data = ann_2, aes(x = UMAP1, y = UMAP2, label = cell_type_manual)) +
+      ggrepel::geom_text_repel(data = ann_2,
+                               aes(x = UMAP1,
+                                   y = UMAP2,
+                                   label = cell_type_manual,
+                                   colour = cell_type_manual),
+                               show.legend = FALSE,
+                               bg.color = "black",
+                               size = 4,
+                               seed = 123) +
       labs(colour = "Predicted cell type") +
       scale_colour_brewer(palette = "Spectral")
     
@@ -651,7 +659,6 @@ make_relab_boxplot <- function(out_dir = "output/plots", rerun = FALSE) {
 }
 
 make_diagnostic_plots <- function(sce, out_dir = "output/plots", rerun) {
-  viz_cells_per_sample(sce, out_dir, rerun)
   viz_cell_types_per_sample(sce, out_dir, rerun)
   viz_goi(sce, "Monocytes", out_dir, rerun)
   monocyte_degs(sce, out_dir, rerun)

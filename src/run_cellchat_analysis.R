@@ -1,6 +1,3 @@
-library(tidyverse)
-library(NMF)
-
 list_cell_types <- function(sce, experiment) {
   
   cell_types <- sce$cell_type_manual %>%
@@ -210,7 +207,8 @@ make_network_plot <- function(cc, experiment) {
                                       color.edge = pal,
                                       title.name = title,
                                       comparison = c(2, 1),
-                                      weight.scale = T)
+                                      weight.scale = T,
+                                      arrow.size = 0.5)
   
 }
 
@@ -305,7 +303,8 @@ net_visual_aggregate <- function(obj, pathway, title) {
     CellChat::netVisual_aggregate(obj,
                                   signaling = pathway,
                                   signaling.name = title,
-                                  pt.title = 10),
+                                  pt.title = 10,
+                                  arrow.size = 0.5),
     error = function(c) plot.new()
   )
   

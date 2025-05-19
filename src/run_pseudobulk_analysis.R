@@ -19,9 +19,9 @@ get_gsea_inputs <- function(de, gs_cat = "H", gs_sub = NULL) {
   
 }
 
-run_gsea <- function(de) {
+run_gsea <- function(de, gs_cat = "H", gs_sub = NULL) {
   
-  gsea_inputs <- get_gsea_inputs(de)
+  gsea_inputs <- get_gsea_inputs(de, gs_cat, gs_sub)
   
   gene_list   <- gsea_inputs$gene_list
   gene_set    <- gsea_inputs$gene_set
@@ -228,7 +228,7 @@ aggregate_cells <- function(experiment, cell_type, sce, cells_per_sample, ids) {
   
 }
 
-pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
+pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample, gs_cat, gs_sub) {
   
   ids <- get_subject_ids(experiment, cell_type, sce, cells_per_sample)
   
@@ -308,7 +308,7 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
     ## GSEA ##
     ##########
     
-    gsea <- run_gsea(stats) %>%
+    gsea <- run_gsea(stats, gs_cat, gs_sub) %>%
       mutate(experiment = experiment, cell_type = cell_type) %>%
       select(experiment, cell_type, ncol(.), 1:ncol(.) - 1)
     
@@ -316,21 +316,14 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
     
     subtitle <- paste0(prefix, ": ", cell_type)
     
-    gsea_plot_list <- make_gsea_hmap(gsea, counts, stats, sample_ids, subtitle)
-    
-    ####################################
-    ## percentage of cells per sample ##
-    ####################################
-    
-    # boxplot <- make_boxplot(num_cells)
+    gsea_plot_list <- make_gsea_hmap(gsea, counts, stats, rownames(samples), subtitle)
     
     ############
     ## output ##
     ############
     
     tables <- list(stats = stats,
-                   gsea = gsea,
-                   num_cells = num_cells)
+                   gsea = gsea)
     
     plots <- list(volcano_plot = volcano_plot,
                   gsea_plot_list = gsea_plot_list)
@@ -347,7 +340,11 @@ pseudobulk_analysis <- function(experiment, cell_type, sce, cells_per_sample) {
   
 }
 
-run_pseudobulk_analysis <- function(sce, out_dir = "output", rerun = FALSE) {
+run_pseudobulk_analysis <- function(sce,
+                                    out_dir = "output",
+                                    rerun = FALSE,
+                                    gs_cat = "H",
+                                    gs_sub = NULL) {
   
   out_dir_plots <- sprintf("%s/plots", out_dir)
   out_dir_tables <- sprintf("%s/tables", out_dir)
@@ -380,12 +377,12 @@ run_pseudobulk_analysis <- function(sce, out_dir = "output", rerun = FALSE) {
       str_to_lower()
     
     res_stim <- cell_types %>%
-      purrr::map(function(x) pseudobulk_analysis("stim", x, sce, cells_per_sample))
+      purrr::map(function(x) pseudobulk_analysis("stim", x, sce, cells_per_sample, gs_cat, gs_sub))
     
     names(res_stim) <- paste0("stim_", suffixes)
     
     res_exvivo <- cell_types %>%
-      purrr::map(function(x) pseudobulk_analysis("exvivo", x, sce, cells_per_sample))
+      purrr::map(function(x) pseudobulk_analysis("exvivo", x, sce, cells_per_sample, gs_cat, gs_sub))
     
     names(res_exvivo) <- paste0("exvivo_", suffixes)
     
@@ -425,8 +422,8 @@ run_pseudobulk_analysis <- function(sce, out_dir = "output", rerun = FALSE) {
     tab_2 <- sprintf("%s/gsea.xlsx", out_dir_tables)
     write_xlsx(combined, tab_2, "gsea")
     
-    tab_3 <- sprintf("%s/number_of_cells_per_sample.xlsx", out_dir_tables)
-    write_xlsx(combined, tab_3, "num_cells")
+    tab_3 <- sprintf("%s/number_of_cells_per_sample.tsv", out_dir_tables)
+    write_tsv(cells_per_sample, tab_3)
     
   }
 }
